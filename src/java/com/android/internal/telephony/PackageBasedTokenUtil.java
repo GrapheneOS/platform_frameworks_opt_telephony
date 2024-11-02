@@ -84,6 +84,7 @@ public class PackageBasedTokenUtil {
             if (token.equals(otherToken)) {
                 Log.e(TAG, "token collides with other installed app.");
                 token = null;
+                break;
             }
         }
 
