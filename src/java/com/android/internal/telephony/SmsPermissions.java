@@ -132,13 +132,12 @@ public class SmsPermissions {
      * @return true if the caller is default SMS app or has the required permission and privileges.
      *              Otherwise, false;
      */
-    public boolean checkCallingOrSelfCanGetSmscAddress(String callingPackage, String message) {
+    public boolean checkCallingOrSelfCanGetSmscAddress(CallingPackage caller, String message) {
         // Allow it to the default SMS app always.
         boolean isDefaultSmsPackage;
-        int callerUid = Binder.getCallingUid();
         final long identity = Binder.clearCallingIdentity();
         try {
-            isDefaultSmsPackage = isCallerDefaultSmsPackage(callingPackage, callerUid);
+            isDefaultSmsPackage = isCallerDefaultSmsPackage(caller);
         } finally {
             Binder.restoreCallingIdentity(identity);
         }
@@ -160,13 +159,12 @@ public class SmsPermissions {
      * @return true if the caller is default SMS app or has the required permission and privileges.
      *              Otherwise, false.
      */
-    public boolean checkCallingOrSelfCanSetSmscAddress(String callingPackage, String message) {
+    public boolean checkCallingOrSelfCanSetSmscAddress(CallingPackage caller, String message) {
         // Allow it to the default SMS app always.
         boolean isDefaultSmsPackage;
-        int callerUid = Binder.getCallingUid();
         final long identity = Binder.clearCallingIdentity();
         try {
-            isDefaultSmsPackage = isCallerDefaultSmsPackage(callingPackage, callerUid);
+            isDefaultSmsPackage = isCallerDefaultSmsPackage(caller);
         } finally {
             Binder.restoreCallingIdentity(identity);
         }
@@ -181,8 +179,8 @@ public class SmsPermissions {
 
     /** Check if a package is default SMS app. */
     @VisibleForTesting
-    public boolean isCallerDefaultSmsPackage(String packageName, int callerUid) {
-        if (packageNameMatchesCallingUid(packageName, callerUid)) {
+    public boolean isCallerDefaultSmsPackage(CallingPackage caller) {
+        if (packageNameMatchesCallingUid(caller.packageName(), caller.uid())) {
             final long identity = Binder.clearCallingIdentity();
             UserHandle userHandle;
             try {
@@ -191,7 +189,7 @@ public class SmsPermissions {
             } finally {
                 Binder.restoreCallingIdentity(identity);
             }
-            return SmsApplication.isDefaultSmsApplicationAsUser(mContext, packageName, userHandle);
+            return SmsApplication.isDefaultSmsApplicationAsUser(mContext, caller.packageName(), caller.userHandle());
         }
         return false;
     }
