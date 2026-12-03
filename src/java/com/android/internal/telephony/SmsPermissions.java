@@ -180,18 +180,8 @@ public class SmsPermissions {
     /** Check if a package is default SMS app. */
     @VisibleForTesting
     public boolean isCallerDefaultSmsPackage(CallingPackage caller) {
-        if (packageNameMatchesCallingUid(caller.packageName(), caller.uid())) {
-            final long identity = Binder.clearCallingIdentity();
-            UserHandle userHandle;
-            try {
-                userHandle = TelephonyUtils.getSubscriptionUserHandle(mContext,
-                        mPhone.getSubId());
-            } finally {
-                Binder.restoreCallingIdentity(identity);
-            }
-            return SmsApplication.isDefaultSmsApplicationAsUser(mContext, caller.packageName(), caller.userHandle());
-        }
-        return false;
+        return SmsApplication.isDefaultSmsApplicationAsUser(mContext, caller.packageName(),
+                caller.userHandle());
     }
 
     @VisibleForTesting
