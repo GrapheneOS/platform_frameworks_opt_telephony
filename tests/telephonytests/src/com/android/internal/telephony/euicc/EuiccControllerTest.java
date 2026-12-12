@@ -70,6 +70,7 @@ import android.telephony.TelephonyManager;
 import android.telephony.UiccAccessRule;
 import android.telephony.UiccCardInfo;
 import android.telephony.UiccPortInfo;
+import android.telephony.UiccSlotInfo;
 import android.telephony.euicc.DownloadableSubscription;
 import android.telephony.euicc.EuiccInfo;
 import android.telephony.euicc.EuiccManager;
@@ -78,6 +79,7 @@ import android.test.mock.MockContentResolver;
 
 import androidx.test.runner.AndroidJUnit4;
 
+import com.android.internal.telephony.IccCardConstants;
 import com.android.internal.telephony.Phone;
 import com.android.internal.telephony.PhoneFactory;
 import com.android.internal.telephony.TelephonyTest;
@@ -85,6 +87,8 @@ import com.android.internal.telephony.euicc.EuiccConnector.GetOtaStatusCommandCa
 import com.android.internal.telephony.euicc.EuiccConnector.OtaStatusChangedCallback;
 import com.android.internal.telephony.flags.FeatureFlags;
 import com.android.internal.telephony.uicc.UiccSlot;
+import com.android.internal.telephony.uicc.euicc.EuiccPort;
+import com.android.internal.telephony.uicc.euicc.async.AsyncResultCallback;
 
 import libcore.junit.util.compat.CoreCompatChangeRule.DisableCompatChanges;
 import libcore.junit.util.compat.CoreCompatChangeRule.EnableCompatChanges;
@@ -156,11 +160,13 @@ public class EuiccControllerTest extends TelephonyTest {
     private static final int SUBSCRIPTION_ID = 12345;
     private static final String ICC_ID = "54321";
     private static final int CARD_ID = 25;
+    private static final String EID = "89049032000001000000000000000001";
     private static final int REMOVABLE_CARD_ID = 26;
     private static final long AVAILABLE_MEMORY = 123L;
 
     // Mocked classes
     @Mock private EuiccConnector mMockConnector;
+    @Mock private EuiccPort mMockEuiccPort;
     @Captor private ArgumentCaptor<Bundle> mBundleCaptor;
 
     private CarrierIdContentProvider mCarrierIdContentProvider;
@@ -239,6 +245,8 @@ public class EuiccControllerTest extends TelephonyTest {
         // Number of OTA status changed.
         private int mNumOtaStatusChanged;
 
+        boolean mIsEuiccLpaAvailable = true;
+
         TestEuiccController(Context context, EuiccConnector connector, FeatureFlags featureFlags) {
             super(context, connector, featureFlags);
             mNumOtaStatusChanged = 0;
@@ -290,6 +298,11 @@ public class EuiccControllerTest extends TelephonyTest {
         @Override
         public void sendOtaStatusChangedBroadcast() {
             ++mNumOtaStatusChanged;
+        }
+
+        @Override
+        public boolean isEuiccLpaAvailable() {
+            return mIsEuiccLpaAvailable;
         }
     }
 
@@ -1345,6 +1358,114 @@ public class EuiccControllerTest extends TelephonyTest {
 
     @Test
     @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_pukLocked() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PUK_REQUIRED);
+        callDisableWithoutLpa(TelephonyManager.DEFAULT_PORT_INDEX, true /* success */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_OK, 0 /* detailedCode */);
+        verify(mMockEuiccPort).disableProfile(eq(ICC_ID), eq(true), any(), any());
+        verify(mMockConnector, never()).switchToSubscription(anyInt(), anyInt(), any(),
+                anyBoolean(), any(), anyBoolean());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_pinLocked() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PIN_REQUIRED);
+        callDisableWithoutLpa(TelephonyManager.DEFAULT_PORT_INDEX, true /* success */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_OK, 0 /* detailedCode */);
+        verify(mMockEuiccPort).disableProfile(eq(ICC_ID), eq(true), any(), any());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_otherPort() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PUK_REQUIRED);
+        when(mUiccCard.getUiccPort(TelephonyManager.DEFAULT_PORT_INDEX)).thenReturn(mUiccPort);
+        when(mUiccCard.getUiccPort(1)).thenReturn(mMockEuiccPort);
+        callDisableWithoutLpa(1 /* portIndex */, true /* success */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_OK, 0 /* detailedCode */);
+        verify(mMockEuiccPort).disableProfile(eq(ICC_ID), eq(true), any(), any());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_notLocked() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.LOADED);
+        callDisableWithoutLpa(TelephonyManager.DEFAULT_PORT_INDEX, true /* success */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_ERROR, 0 /* detailedCode */);
+        verify(mMockEuiccPort, never()).disableProfile(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_disableFailed() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PUK_REQUIRED);
+        callDisableWithoutLpa(TelephonyManager.DEFAULT_PORT_INDEX, false /* success */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_ERROR, 0 /* detailedCode */);
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_noProfile() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PUK_REQUIRED);
+        when(mMockEuiccPort.getIccId()).thenReturn(null);
+        callDisableWithoutLpa(TelephonyManager.DEFAULT_PORT_INDEX, true /* success */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_ERROR, 0 /* detailedCode */);
+        verify(mMockEuiccPort, never()).disableProfile(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_notEuicc() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PUK_REQUIRED);
+        when(mUiccSlot.isEuicc()).thenReturn(false);
+        callDisableWithoutLpa(TelephonyManager.DEFAULT_PORT_INDEX, true /* success */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_ERROR, 0 /* detailedCode */);
+        verify(mMockEuiccPort, never()).disableProfile(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_unknownCard() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PUK_REQUIRED);
+        when(mUiccController.convertToCardString(CARD_ID)).thenReturn("other");
+        callDisableWithoutLpa(TelephonyManager.DEFAULT_PORT_INDEX, true /* success */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_ERROR, 0 /* detailedCode */);
+        verify(mMockEuiccPort, never()).disableProfile(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_lpaAvailable_locked() throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PUK_REQUIRED);
+        mController.mIsEuiccLpaAvailable = true;
+        callSwitchToSubscription(
+                SubscriptionManager.INVALID_SUBSCRIPTION_ID, null /* iccid */, false /* complete */,
+                0 /* result */, "whatever" /* callingPackage */);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_ERROR, 0 /* detailedCode */);
+        verify(mMockConnector).switchToSubscription(anyInt(), anyInt(), any(), anyBoolean(), any(),
+                anyBoolean());
+        verify(mMockEuiccPort, never()).disableProfile(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
+    public void testSwitchToSubscription_emptySubscription_noLpa_carrierPrivileges()
+            throws Exception {
+        setUpLockedEsimWithoutLpa(IccCardConstants.State.PUK_REQUIRED);
+        setHasWriteEmbeddedPermission(false);
+        setHasCarrierPrivilegesOnActiveSubscription(true);
+        callSwitchToSubscription(
+                SubscriptionManager.INVALID_SUBSCRIPTION_ID, null /* iccid */, false /* complete */,
+                0 /* result */, PACKAGE_NAME);
+        verifyIntentSent(EuiccManager.EMBEDDED_SUBSCRIPTION_RESULT_ERROR, 0 /* detailedCode */);
+        verify(mMockConnector).switchToSubscription(anyInt(), anyInt(), any(), anyBoolean(), any(),
+                anyBoolean());
+        verify(mMockEuiccPort, never()).disableProfile(any(), anyBoolean(), any(), any());
+    }
+
+    @Test
+    @DisableCompatChanges({EuiccManager.SHOULD_RESOLVE_PORT_INDEX_FOR_APPS})
     public void testSwitchToSubscription_error() throws Exception {
         setHasWriteEmbeddedPermission(true);
         prepareOperationSubscription(false /* hasPrivileges */);
@@ -2370,6 +2491,46 @@ public class EuiccControllerTest extends TelephonyTest {
             }
         }).when(mMockConnector).deleteSubscription(anyInt(), eq(iccid), any());
         mController.deleteSubscription(CARD_ID, subscriptionId, callingPackage, resultCallback);
+    }
+
+    private void setUpLockedEsimWithoutLpa(IccCardConstants.State state) throws Exception {
+        mController.mIsEuiccLpaAvailable = false;
+        setHasWriteEmbeddedPermission(true);
+        setHasCarrierPrivilegesOnActiveSubscription(false);
+        when(mTelephonyManager.getUiccSlotsInfo()).thenReturn(new UiccSlotInfo[] {
+                new UiccSlotInfo(false /* isEuicc */, "pSIM", UiccSlotInfo.CARD_STATE_INFO_ABSENT,
+                        false /* isExtendedApduSupported */, true /* isRemovable */,
+                        Collections.emptyList()),
+                new UiccSlotInfo(true /* isEuicc */, EID, UiccSlotInfo.CARD_STATE_INFO_PRESENT,
+                        false /* isExtendedApduSupported */, false /* isRemovable */,
+                        Collections.emptyList())});
+        when(mUiccController.convertToCardString(CARD_ID)).thenReturn(EID);
+        when(mUiccController.getUiccSlot(anyInt())).thenReturn(null);
+        when(mUiccController.getUiccSlot(1)).thenReturn(mUiccSlot);
+        when(mUiccSlot.isEuicc()).thenReturn(true);
+        when(mUiccSlot.getUiccCard()).thenReturn(mUiccCard);
+        when(mUiccCard.getUiccPort(TelephonyManager.DEFAULT_PORT_INDEX))
+                .thenReturn(mMockEuiccPort);
+        when(mMockEuiccPort.getIccId()).thenReturn(ICC_ID);
+        when(mMockEuiccPort.getUiccProfile()).thenReturn(mUiccProfile);
+        when(mUiccProfile.getState()).thenReturn(state);
+    }
+
+    private void callDisableWithoutLpa(int portIndex, boolean success) {
+        doAnswer(invocation -> {
+            AsyncResultCallback<Void> cb = invocation.getArgument(2);
+            if (success) {
+                cb.onResult(null);
+            } else {
+                cb.onException(new Exception());
+            }
+            return null;
+        }).when(mMockEuiccPort).disableProfile(any(), anyBoolean(), any(), any());
+        PendingIntent resultCallback = PendingIntent.getBroadcast(mContext, 0, new Intent(),
+                PendingIntent.FLAG_IMMUTABLE);
+        mController.switchToSubscriptionWithPort(CARD_ID,
+                SubscriptionManager.INVALID_SUBSCRIPTION_ID, portIndex,
+                "whatever" /* callingPackage */, resultCallback);
     }
 
     private void callSwitchToSubscription(int subscriptionId, String iccid, final boolean complete,

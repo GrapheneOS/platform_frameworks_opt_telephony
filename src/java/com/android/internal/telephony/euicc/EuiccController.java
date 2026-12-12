@@ -35,6 +35,8 @@ import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemProperties;
 import android.os.UserHandle;
 import android.os.UserManager;
@@ -73,9 +75,13 @@ import com.android.internal.telephony.euicc.EuiccConnector.OtaStatusChangedCallb
 import com.android.internal.telephony.flags.FeatureFlags;
 import com.android.internal.telephony.subscription.SubscriptionManagerService;
 import com.android.internal.telephony.uicc.IccUtils;
+import com.android.internal.telephony.uicc.UiccCard;
 import com.android.internal.telephony.uicc.UiccController;
 import com.android.internal.telephony.uicc.UiccPort;
+import com.android.internal.telephony.uicc.UiccProfile;
 import com.android.internal.telephony.uicc.UiccSlot;
+import com.android.internal.telephony.uicc.euicc.EuiccPort;
+import com.android.internal.telephony.uicc.euicc.async.AsyncResultCallback;
 import com.android.internal.telephony.util.TelephonyUtils;
 
 import java.io.FileDescriptor;
@@ -1273,6 +1279,12 @@ public class EuiccController extends IEuiccController.Stub {
                 return;
             }
 
+            if (subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                    && callerCanWriteEmbeddedSubscriptions && !isEuiccLpaAvailable()) {
+                disableLockedProfileWithoutLpa(cardId, portIndex, callbackIntent);
+                return;
+            }
+
             switchToSubscriptionPrivileged(cardId, portIndex, token, subscriptionId, iccid,
                     forceDeactivateSim, callingPackage, callbackIntent, usePortIndex);
         } finally {
@@ -1551,6 +1563,44 @@ public class EuiccController extends IEuiccController.Stub {
                     }
                 },
                 usePortIndex);
+    }
+
+    @VisibleForTesting(visibility = VisibleForTesting.Visibility.PRIVATE)
+    public boolean isEuiccLpaAvailable() {
+        return EuiccConnector.findBestComponent(mPackageManager) != null;
+    }
+
+    // eUICC LPA is disabled by default. Without this, an eSIM that is locked with a forgotten PIN
+    // or PUK can't be disabled from the lockscreen, which makes the device unusable. Profiles that
+    // aren't locked are left alone, since they can't be enabled again without the LPA.
+    private void disableLockedProfileWithoutLpa(int cardId, int portIndex,
+            PendingIntent callbackIntent) {
+        UiccSlot slot = UiccController.getInstance().getUiccSlot(getSlotIndexFromCardId(cardId));
+        UiccCard card = slot != null && slot.isEuicc() ? slot.getUiccCard() : null;
+        if (card == null || !(card.getUiccPort(portIndex) instanceof EuiccPort port)) {
+            Log.e(TAG, "disableLockedProfileWithoutLpa: no eUICC port " + portIndex);
+            sendResult(callbackIntent, ERROR, null /* extrasIntent */);
+            return;
+        }
+        UiccProfile profile = port.getUiccProfile();
+        String iccid = port.getIccId();
+        if (profile == null || !profile.getState().isPinLocked() || TextUtils.isEmpty(iccid)) {
+            Log.e(TAG, "disableLockedProfileWithoutLpa: no locked profile on port " + portIndex);
+            sendResult(callbackIntent, ERROR, null /* extrasIntent */);
+            return;
+        }
+        port.disableProfile(iccid, true /* refresh */, new AsyncResultCallback<Void>() {
+            @Override
+            public void onResult(Void result) {
+                sendResult(callbackIntent, OK, null /* extrasIntent */);
+            }
+
+            @Override
+            public void onException(Throwable e) {
+                Log.e(TAG, "disableLockedProfileWithoutLpa", e);
+                sendResult(callbackIntent, ERROR, null /* extrasIntent */);
+            }
+        }, new Handler(Looper.getMainLooper()));
     }
 
     @Override
