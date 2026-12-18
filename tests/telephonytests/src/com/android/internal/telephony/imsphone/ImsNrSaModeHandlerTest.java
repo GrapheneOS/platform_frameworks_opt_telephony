@@ -136,7 +136,8 @@ public final class ImsNrSaModeHandlerTest extends TelephonyTest {
             return null;
         }).when(mPhone).isVoNrEnabled(any(Message.class), nullable(WorkSource.class));
 
-        mTestImsNrSaModeHandler = new ImsNrSaModeHandler(mImsPhone, mTestableLooper.getLooper()) {
+        mTestImsNrSaModeHandler = new ImsNrSaModeHandler(
+                mImsPhone, mTestableLooper.getLooper(), false /* useQcomRadio */) {
             @Override
             public ProvisioningManager getProvisioningManager(int subId) {
                 return mProvisioningManager;

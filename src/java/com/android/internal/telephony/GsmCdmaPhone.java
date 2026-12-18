@@ -114,11 +114,13 @@ import com.android.internal.telephony.gsm.SsData;
 import com.android.internal.telephony.imsphone.ImsPhone;
 import com.android.internal.telephony.imsphone.ImsPhoneCallTracker;
 import com.android.internal.telephony.imsphone.ImsPhoneMmiCode;
+import com.android.internal.telephony.imsphone.QcomModemConfig;
 import com.android.internal.telephony.metrics.VoiceCallSessionStats;
 import com.android.internal.telephony.security.CellularIdentifierDisclosureNotifier;
 import com.android.internal.telephony.security.CellularNetworkSecuritySafetySource;
 import com.android.internal.telephony.security.NullCipherNotifier;
 import com.android.internal.telephony.subscription.SubscriptionInfoInternal;
+import com.android.internal.telephony.subscription.SubscriptionManagerService;
 import com.android.internal.telephony.subscription.SubscriptionManagerService.SubscriptionManagerServiceCallback;
 import com.android.internal.telephony.test.SimulatedRadioControl;
 import com.android.internal.telephony.uicc.IccCardStatus;
@@ -2224,6 +2226,32 @@ public class GsmCdmaPhone extends Phone {
         }
     }
 
+    private void updateQcomModemConfig(@NonNull PersistableBundle b) {
+        int subId = getSubId();
+        if (!CarrierConfigManager.isConfigForIdentifiedCarrier(b) || !isSimLoaded(subId)) {
+            // Writes that are still pending were meant for a SIM that's gone.
+            QcomModemConfig.cancel(mPhoneId);
+            return;
+        }
+        ImsManager ims = mImsManagerFactory.create(mContext, mPhoneId);
+        QcomModemConfig.update(mContext, mPhoneId, b,
+                ims.isVolteEnabledByPlatform() || ims.isWfcEnabledByPlatform(),
+                () -> isSimLoaded(subId));
+    }
+
+    // The subscription and the SIM state stay for a while when a SIM is being turned off
+    // or an eSIM profile is being switched.
+    private boolean isSimLoaded(int subId) {
+        SubscriptionInfoInternal info = mSubscriptionManagerService
+                .getSubscriptionInfoInternal(subId);
+        UiccPort port = mUiccController.getUiccPort(mPhoneId);
+        String iccId = port != null ? port.getIccId() : null;
+        return getSubId() == subId && info != null && info.areUiccApplicationsEnabled()
+                && iccId != null
+                && info.getIccId().equals(SubscriptionManagerService.getStrippedIccid(iccId))
+                && getIccCard().getState() == IccCardConstants.State.LOADED;
+    }
+
     /** Only called on the handler thread. */
     private void updateCarrierN1ModeSupported(@NonNull PersistableBundle b) {
         if (!CarrierConfigManager.isConfigForIdentifiedCarrier(b)
@@ -2951,6 +2979,9 @@ public class GsmCdmaPhone extends Phone {
                         updateVoNrSettings(b);
                     }
                     updateCarrierN1ModeSupported(b);
+                    if (QcomModemConfig.isSupported() && !getUnitTestMode()) {
+                        updateQcomModemConfig(b);
+                    }
                 } else {
                     loge("Failed to retrieve a carrier config bundle for subId=" + getSubId());
                 }

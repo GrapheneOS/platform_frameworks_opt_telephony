@@ -151,6 +151,7 @@ public class ImsNrSaModeHandler extends Handler {
 
     // TODO(b/479137418): Consider state machine because there are too many boolean variables.
     private boolean mIsNrSaDisabledByHandler;
+    private final QcomNrSa mQcomNrSa;
     private boolean mIsVoiceCapable;
     private boolean mIsWfcEmergencyOverEpdn;
     private boolean mIsVonrProvisioned = true;
@@ -163,7 +164,16 @@ public class ImsNrSaModeHandler extends Handler {
     private boolean mIsNrSaDisableWhenVonrUnprovisioned = false;
 
     private final CarrierConfigManager.CarrierConfigChangeListener mCarrierConfigChangeListener =
-            (slotIndex, subId, carrierId, specificCarrierId) -> setNrSaDisablePolicy(subId);
+            (slotIndex, subId, carrierId, specificCarrierId) -> onCarrierConfigChanged(subId);
+
+    private void onCarrierConfigChanged(int subId) {
+        setNrSaDisablePolicy(subId);
+        // The new policy can stop call-state notifications before the unblock event.
+        if (mQcomNrSa != null && mPhone.getSubId() == subId
+                && (mIsNrSaDisabledByHandler || mIsWaitingResponseFromModem)) {
+            calculateAndControlNrSa();
+        }
+    }
 
     private final ProvisioningManager.FeatureProvisioningCallback mProvisioningCallback =
             new ProvisioningManager.FeatureProvisioningCallback() {
@@ -189,9 +199,16 @@ public class ImsNrSaModeHandler extends Handler {
             };
 
     public ImsNrSaModeHandler(@NonNull ImsPhone phone, Looper looper) {
+        this(phone, looper, QcomModemConfig.isSupported());
+    }
+
+    @VisibleForTesting
+    protected ImsNrSaModeHandler(@NonNull ImsPhone phone, Looper looper, boolean useQcomRadio) {
         super(looper);
 
         mPhone = phone;
+        mQcomNrSa = useQcomRadio ? new QcomNrSa(phone.getContext(), phone.getPhoneId(),
+                () -> post(this::calculateAndControlNrSa)) : null;
 
         mCarrierConfigManager = (CarrierConfigManager) mPhone.getContext()
                 .getSystemService(Context.CARRIER_CONFIG_SERVICE);
@@ -208,7 +225,9 @@ public class ImsNrSaModeHandler extends Handler {
 
         mNormalCriteria = null;
         mEmergencyCriteria = null;
-        if (isNrSaDisabledByHandler()) {
+        if (mQcomNrSa != null) {
+            mQcomNrSa.close(null);
+        } else if (isNrSaDisabledByHandler()) {
             setNrSaMode(true);
         }
     }
@@ -516,8 +535,12 @@ public class ImsNrSaModeHandler extends Handler {
         }
 
         mIsWaitingResponseFromModem = true;
-        mPhone.getDefaultPhone().setN1ModeEnabled(
-                enable, obtainMessage(MSG_RESULT_SET_N1_MODE_ENABLED, enable));
+        Message result = obtainMessage(MSG_RESULT_SET_N1_MODE_ENABLED, enable);
+        if (mQcomNrSa != null) {
+            mQcomNrSa.setEnabled(enable, mPhone.getDefaultPhone().getOperatorNumeric(), result);
+        } else {
+            mPhone.getDefaultPhone().setN1ModeEnabled(enable, result);
+        }
         Log.i(TAG, "[subId=" + subId + "] try setNrSaMode : " + enable);
     }
 
@@ -564,6 +587,7 @@ public class ImsNrSaModeHandler extends Handler {
     private void calculateAndControlNrSa() {
         if (mIsWaitingResponseFromModem) {
             mPendingReevaluationForModemResponse = true;
+            if (mQcomNrSa != null) mQcomNrSa.expediteRestore();
             Log.d(TAG, "calculateAndControlNrSa: waiting for async result, set pending flag");
             return;
         }
